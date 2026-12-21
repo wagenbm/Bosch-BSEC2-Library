@@ -87,8 +87,6 @@ public:
     /* Stores the version of the BSEC algorithm */
     bsec_version_t version;
     bsec_library_return_t status;
-    RTC_DATA_ATTR bool dataAvailable = false;
-    RTC_DATA_ATTR bool newlyStarted = true;
 
     Bsec2(void);
 

@@ -41,6 +41,9 @@
 
 static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
 
+RTC_DATA_ATTR bool dataAvailable = false;
+RTC_DATA_ATTR bool newlyStarted = true;
+
 /**
  * @brief Constructor of Bsec2 class
  */
