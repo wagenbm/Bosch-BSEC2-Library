@@ -211,7 +211,7 @@ bool Bsec2::run(void)
             }*/
             Serial.println("Starte fetchData()");
 
-            delay(500);
+            delay(2500);
             uint8_t availableFields = sensor.fetchData();
 
             Serial.println("Verfügbare Datenfelder: " + String(availableFields));
