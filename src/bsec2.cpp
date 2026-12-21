@@ -191,15 +191,14 @@ bool Bsec2::run(void)
 
         if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
         {
-            if (sensor.fetchData())
+            /*if (sensor.fetchData())
             {
                 do
                 {
                     nFieldsLeft = sensor.getData(data);
-                    /* check for valid gas data */
                     if (data.status & BME68X_GASM_VALID_MSK)
                     {
-						/* Convert sensor raw pressure unit from pascal to hecto pascal */
+
 						data.pressure *= 0.01f;
 
                         if (!processData(currTimeNs, data))
@@ -208,7 +207,32 @@ bool Bsec2::run(void)
                         }
                     }
                 } while (nFieldsLeft);
+            }*/
+            Serial.println("Starte fetchData()");
+
+            bool dataAvailable = sensor.fetchData();
+
+            Serial.println("fetchData(): " + String(dataAvailable));
+
+            if (dataAvailable)
+            {
+                do
+                {
+                    nFieldsLeft = sensor.getData(data);
+
+                    if (data.status & BME68X_GASM_VALID_MSK)
+                    {
+                        data.pressure *= 0.01f;
+
+                        if (!processData(currTimeNs, data))
+                        {
+                            return false;
+                        }
+                    }
+
+                } while (nFieldsLeft);
             }
+        
 
         }
 
