@@ -171,6 +171,8 @@ bool Bsec2::run(void)
 
         if (newlyStarted || dataAvailable) {
 
+            Serial.println("Starte neue Messung.");
+
             newlyStarted = false;
             dataAvailable = false;
 
