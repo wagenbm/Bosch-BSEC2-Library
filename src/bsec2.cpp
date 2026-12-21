@@ -41,9 +41,6 @@
 
 static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
 
-RTC_DATA_ATTR bool dataAvailable = false;
-RTC_DATA_ATTR bool newlyStarted = true;
-
 /**
  * @brief Constructor of Bsec2 class
  */
@@ -152,7 +149,7 @@ bool Bsec2::run(void)
 
     opMode = bmeConf.op_mode;
 
-    if (currTimeNs >= bmeConf.next_call && (newlyStarted || dataAvailable))
+    if (currTimeNs >= bmeConf.next_call)
     {
         /* Provides the information about the current sensor configuration that is
            necessary to fulfill the input requirements, eg: operation mode, timestamp
@@ -168,12 +165,6 @@ bool Bsec2::run(void)
 
         if (status != BSEC_OK)
             return false;
-
-
-        Serial.println("Starte neue Messung.");
-
-        newlyStarted = false;
-        dataAvailable = false;
 
         switch (bmeConf.op_mode)
         {
@@ -201,8 +192,8 @@ bool Bsec2::run(void)
 
         if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
         {
-            //delay(500);
-            /*if (sensor.fetchData())
+            delay(1000);
+            if (sensor.fetchData())
             {
                 do
                 {
@@ -218,36 +209,9 @@ bool Bsec2::run(void)
                         }
                     }
                 } while (nFieldsLeft);
-            }*/      
+            }      
         }
 
-    }
-
-    Serial.println("Starte fetchData()");
-
-    //delay(1000);
-    uint8_t availableFields = sensor.fetchData();
-
-    Serial.println("Verfügbare Datenfelder: " + String(availableFields));
-    Serial.println("Sensorstatus nach fetchData(): " + String(sensor.checkStatus()));
-    if (availableFields > 0)
-    {
-        dataAvailable = true;
-        do
-        {
-            nFieldsLeft = sensor.getData(data);
-
-            if (data.status & BME68X_GASM_VALID_MSK)
-            {
-                data.pressure *= 0.01f;
-
-                if (!processData(currTimeNs, data))
-                {
-                    return false;
-                }
-            }
-
-        } while (nFieldsLeft);
     }
     return true;
 }
