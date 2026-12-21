@@ -37,6 +37,7 @@
  */
 
 #include "bsec2.h"
+#include <sys/time.h>
 
 static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
 
@@ -45,8 +46,6 @@ static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
  */
 Bsec2::Bsec2(void)
 {
-    ovfCounter = 0;
-    lastMillis = 0;
     status = BSEC_OK;
 	extTempOffset = 0.0f;
     opMode = BME68X_SLEEP_MODE;
@@ -64,7 +63,6 @@ Bsec2::Bsec2(void)
 bool Bsec2::begin(bme68xIntf intf, bme68x_read_fptr_t read, bme68x_write_fptr_t write,
         bme68x_delay_us_fptr_t idleTask, void *intfPtr, unsigned long (*millis)())
 {
-    bsecMillis = millis;
     sensor.begin(intf, read, write, idleTask, intfPtr);
 
     if (sensor.checkStatus() == BME68X_ERROR)
@@ -80,7 +78,6 @@ bool Bsec2::begin(bme68xIntf intf, bme68x_read_fptr_t read, bme68x_write_fptr_t 
 bool Bsec2::begin(bme68xIntf intf, bme68x_read_fptr_t read, bme68x_write_fptr_t write,
         bme68x_delay_us_fptr_t idleTask, void *intfPtr)
 {
-    bsecMillis = millis;
     sensor.begin(intf, read, write, idleTask, intfPtr);
 
     if (sensor.checkStatus() == BME68X_ERROR)
@@ -94,7 +91,6 @@ bool Bsec2::begin(bme68xIntf intf, bme68x_read_fptr_t read, bme68x_write_fptr_t 
  */ 
 bool Bsec2::begin(uint8_t i2cAddr, TwoWire &i2c, bme68x_delay_us_fptr_t idleTask)
 {
-    bsecMillis = millis;
     sensor.begin(i2cAddr, i2c, idleTask);
 
     if (sensor.checkStatus() == BME68X_ERROR)
@@ -108,7 +104,6 @@ bool Bsec2::begin(uint8_t i2cAddr, TwoWire &i2c, bme68x_delay_us_fptr_t idleTask
  */
 bool Bsec2::begin(uint8_t chipSelect, SPIClass &spi, bme68x_delay_us_fptr_t idleTask)
 {
-    bsecMillis = millis;
     sensor.begin(chipSelect, spi, idleTask);
 
     if (sensor.checkStatus() == BME68X_ERROR)
@@ -148,6 +143,10 @@ bool Bsec2::run(void)
     uint8_t nFieldsLeft = 0;
     bme68xData data;
     int64_t currTimeNs = getTimeMs() * INT64_C(1000000);
+
+    Serial.printf("BSEC timestamp: %lld\n", currTimeNs);
+    Serial.printf("Next call:      %lld\n", bmeConf.next_call);
+
     opMode = bmeConf.op_mode;
 
     if (currTimeNs >= bmeConf.next_call)
@@ -269,18 +268,15 @@ bool Bsec2::setConfig(const uint8_t *config)
 /**
  * @brief Function to calculate an int64_t timestamp in milliseconds
  */
+#include <sys/time.h>
+
 int64_t Bsec2::getTimeMs(void)
 {
-    int64_t timeMs = bsecMillis();
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
 
-    if (lastMillis > timeMs) /* An overflow occurred */
-    { 
-        ovfCounter++;
-    }
-
-    lastMillis = timeMs;
-
-    return timeMs + (ovfCounter * INT64_C(0xFFFFFFFF));
+    return (static_cast<int64_t>(tv.tv_sec) * 1000)
+         + (tv.tv_usec / 1000);
 }
 
 /**
