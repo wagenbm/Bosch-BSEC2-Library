@@ -156,6 +156,12 @@ bool Bsec2::run(void)
            at which the sensor data shall be fetched etc */
         Serial.println("BSEC sensor control wird aufgerufen");
         status = bsec_sensor_control_m(bsecInstance ,currTimeNs, &bmeConf);
+
+        Serial.println("BSEC sensor control status: " + String(status));
+        Serial.println("Next call after control: " + String(bmeConf.next_call));
+        Serial.println("Trigger measurement: " + String(bmeConf.trigger_measurement));
+        Serial.println("Operation mode: " + String(bmeConf.op_mode));
+
         if (status != BSEC_OK)
             return false;
 
