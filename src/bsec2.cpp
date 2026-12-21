@@ -191,6 +191,7 @@ bool Bsec2::run(void)
 
         if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
         {
+            //delay(500);
             /*if (sensor.fetchData())
             {
                 do
@@ -210,7 +211,9 @@ bool Bsec2::run(void)
             }*/
             Serial.println("Starte fetchData()");
 
-            bool dataAvailable = sensor.fetchData();
+            delay(500);
+            uint8_t availableFields = sensor.fetchData();
+            Serial.println("Verfügbare Datenfelder: " + String(availableFields));
 
             Serial.println("fetchData(): " + String(dataAvailable));
 
