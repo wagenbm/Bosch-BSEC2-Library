@@ -144,8 +144,8 @@ bool Bsec2::run(void)
     bme68xData data;
     int64_t currTimeNs = getTimeMs() * INT64_C(1000000);
 
-    //Serial.printf("BSEC timestamp: %lld\n", currTimeNs);
-    //Serial.printf("Next call:      %lld\n", bmeConf.next_call);
+    Serial.printf("BSEC timestamp: %lld\n", currTimeNs);
+    Serial.printf("Next call:      %lld\n", bmeConf.next_call);
 
     opMode = bmeConf.op_mode;
 
@@ -154,6 +154,7 @@ bool Bsec2::run(void)
         /* Provides the information about the current sensor configuration that is
            necessary to fulfill the input requirements, eg: operation mode, timestamp
            at which the sensor data shall be fetched etc */
+        Serial.println("BSEC sensor control wird aufgerufen");
         status = bsec_sensor_control_m(bsecInstance ,currTimeNs, &bmeConf);
         if (status != BSEC_OK)
             return false;
