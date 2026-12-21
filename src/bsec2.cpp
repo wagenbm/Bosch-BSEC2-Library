@@ -155,6 +155,7 @@ bool Bsec2::run(void)
            necessary to fulfill the input requirements, eg: operation mode, timestamp
            at which the sensor data shall be fetched etc */
         Serial.println("BSEC sensor control wird aufgerufen");
+
         status = bsec_sensor_control_m(bsecInstance ,currTimeNs, &bmeConf);
 
         Serial.println("BSEC sensor control status: " + String(status));
@@ -165,77 +166,82 @@ bool Bsec2::run(void)
         if (status != BSEC_OK)
             return false;
 
-        switch (bmeConf.op_mode)
-        {
-        case BME68X_FORCED_MODE:
-            setBme68xConfigForced();
-            break;
-        case BME68X_PARALLEL_MODE:
-            if (opMode != bmeConf.op_mode)
-            {
-                setBme68xConfigParallel();
-            }
-            break;
+        if (newlyStarted || dataAvailable) {
 
-        case BME68X_SLEEP_MODE:
-            if (opMode != bmeConf.op_mode)
+            newlyStarted = false;
+            dataAvailable = false;
+
+            switch (bmeConf.op_mode)
             {
-                sensor.setOpMode(BME68X_SLEEP_MODE);
-                opMode = BME68X_SLEEP_MODE;
+            case BME68X_FORCED_MODE:
+                setBme68xConfigForced();
+                break;
+            case BME68X_PARALLEL_MODE:
+                if (opMode != bmeConf.op_mode)
+                {
+                    setBme68xConfigParallel();
+                }
+                break;
+
+            case BME68X_SLEEP_MODE:
+                if (opMode != bmeConf.op_mode)
+                {
+                    sensor.setOpMode(BME68X_SLEEP_MODE);
+                    opMode = BME68X_SLEEP_MODE;
+                }
+                break;
             }
-            break;
+
+            if (sensor.checkStatus() == BME68X_ERROR)
+                return false;
+
+            if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
+            {
+                //delay(500);
+                /*if (sensor.fetchData())
+                {
+                    do
+                    {
+                        nFieldsLeft = sensor.getData(data);
+                        if (data.status & BME68X_GASM_VALID_MSK)
+                        {
+
+                            data.pressure *= 0.01f;
+
+                            if (!processData(currTimeNs, data))
+                            {
+                                return false;
+                            }
+                        }
+                    } while (nFieldsLeft);
+                }*/      
+            }
         }
+        Serial.println("Starte fetchData()");
 
-        if (sensor.checkStatus() == BME68X_ERROR)
-            return false;
+        delay(1000);
+        uint8_t availableFields = sensor.fetchData();
 
-        if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
+        Serial.println("Verfügbare Datenfelder: " + String(availableFields));
+        Serial.println("Sensorstatus nach fetchData(): " + String(sensor.checkStatus()));
+        if (availableFields > 0)
         {
-            //delay(500);
-            /*if (sensor.fetchData())
+            dataAvailable = true;
+            do
             {
-                do
+                nFieldsLeft = sensor.getData(data);
+
+                if (data.status & BME68X_GASM_VALID_MSK)
                 {
-                    nFieldsLeft = sensor.getData(data);
-                    if (data.status & BME68X_GASM_VALID_MSK)
+                    data.pressure *= 0.01f;
+
+                    if (!processData(currTimeNs, data))
                     {
-
-						data.pressure *= 0.01f;
-
-                        if (!processData(currTimeNs, data))
-                        {
-                            return false;
-                        }
+                        return false;
                     }
-                } while (nFieldsLeft);
-            }*/
-            Serial.println("Starte fetchData()");
+                }
 
-            delay(1000);
-            uint8_t availableFields = sensor.fetchData();
-
-            Serial.println("Verfügbare Datenfelder: " + String(availableFields));
-            Serial.println("Sensorstatus nach fetchData(): " + String(sensor.checkStatus()));
-            if (availableFields > 0)
-            {
-                do
-                {
-                    nFieldsLeft = sensor.getData(data);
-
-                    if (data.status & BME68X_GASM_VALID_MSK)
-                    {
-                        data.pressure *= 0.01f;
-
-                        if (!processData(currTimeNs, data))
-                        {
-                            return false;
-                        }
-                    }
-
-                } while (nFieldsLeft);
-            }
-        
-
+            } while (nFieldsLeft);
         }
 
     }
