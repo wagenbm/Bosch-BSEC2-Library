@@ -76,6 +76,18 @@ typedef struct
     uint8_t nOutputs;
 } bsecOutputs;
 
+/**
+ * @brief Memory block that keeps the complete BSEC instance alive during deep sleep.
+ * Place it in RTC memory: RTC_DATA_ATTR bsecSleepMemory sleepMemory;
+ */
+typedef struct
+{
+    uint32_t magic;                 /* marks a valid snapshot, only set by prepareSleep() */
+    uint32_t checksum;
+    bsec_bme_settings_t bmeConf;    /* contains the time stamp of the next measurement */
+    uint8_t instance[BSEC_INSTANCE_SIZE] __attribute__((aligned(8)));
+} bsecSleepMemory;
+
 class Bsec2;
 typedef void (*bsecCallback)(const bme68xData data, const bsecOutputs outputs, const Bsec2 bsec);
 
@@ -151,6 +163,39 @@ public:
      */
     bool run(void);
 
+    /**
+     * @brief Function to keep the BSEC instance in memory that survives deep sleep. Call it before begin().
+     *
+     * bsec_get_state()/bsec_set_state() only save the calibration. Sensor conditioning and run-in start all over
+     * after each setState(), hence they never finish if the device sleeps between two measurements. Keeping the
+     * complete instance avoids that.
+     *
+     * @param memory    : Reference to a block located in RTC memory (RTC_DATA_ATTR)
+     */
+    void attachSleepMemory(bsecSleepMemory &memory);
+
+    /**
+     * @brief Function to check if begin() continued with the instance from before the deep sleep
+     * @return	true if resumed. false after a cold start: setConfig(), setState() and updateSubscription() are needed
+     */
+    bool isResumed(void) const
+    {
+        return resumed;
+    }
+
+    /**
+     * @brief Function to block until the next due measurement is done and outputs are available
+     * @param timeoutMs : Maximum time to wait in milliseconds. A cold start needs two measurements (about 7 s)
+     * @return	true if new outputs are available, false on an error or timeout
+     */
+    bool measure(uint32_t timeoutMs = 20000);
+
+    /**
+     * @brief Function to seal the sleep memory. Call it right before entering deep sleep, no other calls after it.
+     * @return	Time in microseconds until the next measurement is due, to be passed to esp_deep_sleep()
+     */
+    uint64_t prepareSleep(void);
+
     void attachCallback(bsecCallback callback)
     {
         newDataCallback = callback;
@@ -220,6 +265,9 @@ public:
 
     /**
      * @brief Function to calculate an int64_t timestamp in milliseconds
+     *
+     * On the ESP32 family this is the RTC timer: It continues during deep sleep and, unlike the system time,
+     * never jumps when NTP sets the clock. A user defined millis function passed to begin() takes precedence.
      */
     int64_t getTimeMs(void);
 
@@ -248,13 +296,26 @@ private:
     /** Global variables to help create a millisecond timestamp that doesn't overflow every 51 days.
      * If it overflows, it will have a negative value. Something that should never happen.
      */
-    //uint32_t ovfCounter;
+    uint32_t ovfCounter;
     
-    //unsigned long (*bsecMillis)();
+    unsigned long (*bsecMillis)();
 
-    //uint32_t lastMillis;
+    uint32_t lastMillis;
     /* Pointer to hold the address of the instance */
     uint8_t *bsecInstance;
+    /* Optional memory block which survives deep sleep */
+    bsecSleepMemory *sleepMemory;
+    bool resumed;
+
+    /**
+     * @brief Checksum over the content of the sleep memory
+     */
+    static uint32_t sleepChecksum(const bsecSleepMemory &memory);
+
+    /**
+     * @brief Blocks for the given time
+     */
+    void waitMs(uint32_t ms);
 
     /**
      * @brief Reads the data from the BME68x sensor and process it

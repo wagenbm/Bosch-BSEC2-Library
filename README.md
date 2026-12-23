@@ -100,6 +100,8 @@ Select your board and COM port. Upload the example. Open the Serial monitor. You
 
 - basic_config_state.ino: This is an example for illustrating the BSEC feature using desired configuration setting.
 
+- basic_deep_sleep.ino: This is an example for ESP32 deep sleep between the measurements in ULP mode. The complete BSEC instance is kept in RTC memory, as `getState()`/`setState()` alone restart the run-in with every wake-up.
+
 - bme68x_demo_sample.ino: This demonstrator application running on an x8 board has the feature of sensor data logging and BSEC algorithm illustration. Please refer [BME688 Development Kit-Firmware-Quick-Start-Guide](examples/bme68x_demo_sample/Quick_Start_Guide.md) for installing dependent libraries and how to flash.
 	
 	**Note:** Please ensure to use the bsec_interface_multi.h header file specifically, for demonstrating the multi instance feature

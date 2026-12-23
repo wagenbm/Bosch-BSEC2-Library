@@ -38,6 +38,10 @@ setTemperatureOffset	KEYWORD2
 getTimeMs   KEYWORD2
 allocateMemory KEYWORD2
 clearMemory KEYWORD2
+attachSleepMemory KEYWORD2
+isResumed KEYWORD2
+measure KEYWORD2
+prepareSleep KEYWORD2
 newDataCallback KEYWORD2
 processData KEYWORD2
 beginCommon KEYWORD2

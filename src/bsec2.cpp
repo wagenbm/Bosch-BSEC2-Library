@@ -37,7 +37,27 @@
  */
 
 #include "bsec2.h"
-#include <sys/time.h>
+
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
+#if defined(ESP_PLATFORM) && !defined(ESP8266)
+#define BSEC_USE_RTC_CLOCK
+/* Microseconds since power on, continues during deep sleep (declared in a private ESP-IDF header) */
+extern "C" uint64_t esp_clk_rtc_time(void);
+#endif
+
+#if defined(ARDUINO) && !defined(BSEC_USE_RTC_CLOCK)
+#define BSEC_DEFAULT_MILLIS     millis
+#else
+#define BSEC_DEFAULT_MILLIS     nullptr
+#endif
+
+#define BSEC_SLEEP_MAGIC        UINT32_C(0x42534C50)
+/* Sleep time if no measurement could be scheduled, e.g. because the sensor did not respond */
+#define BSEC_SLEEP_RETRY_US     UINT64_C(300000000)
 
 static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
 
@@ -46,6 +66,11 @@ static uint8_t workBuffer[BSEC_MAX_WORKBUFFER_SIZE];
  */
 Bsec2::Bsec2(void)
 {
+    ovfCounter = 0;
+    lastMillis = 0;
+    bsecMillis = BSEC_DEFAULT_MILLIS;
+    sleepMemory = nullptr;
+    resumed = false;
     status = BSEC_OK;
 	extTempOffset = 0.0f;
     opMode = BME68X_SLEEP_MODE;
@@ -63,6 +88,7 @@ Bsec2::Bsec2(void)
 bool Bsec2::begin(bme68xIntf intf, bme68x_read_fptr_t read, bme68x_write_fptr_t write,
         bme68x_delay_us_fptr_t idleTask, void *intfPtr, unsigned long (*millis)())
 {
+    bsecMillis = millis;
     sensor.begin(intf, read, write, idleTask, intfPtr);
 
     if (sensor.checkStatus() == BME68X_ERROR)
@@ -143,9 +169,7 @@ bool Bsec2::run(void)
     uint8_t nFieldsLeft = 0;
     bme68xData data;
     int64_t currTimeNs = getTimeMs() * INT64_C(1000000);
-
-    Serial.printf("BSEC timestamp: %lld\n", currTimeNs);
-    Serial.printf("Next call:      %lld\n", bmeConf.next_call);
+    bsec_library_return_t controlStatus;
 
     opMode = bmeConf.op_mode;
 
@@ -154,17 +178,11 @@ bool Bsec2::run(void)
         /* Provides the information about the current sensor configuration that is
            necessary to fulfill the input requirements, eg: operation mode, timestamp
            at which the sensor data shall be fetched etc */
-        Serial.println("BSEC sensor control wird aufgerufen");
-
         status = bsec_sensor_control_m(bsecInstance ,currTimeNs, &bmeConf);
-
-        Serial.println("BSEC sensor control status: " + String(status));
-        Serial.println("Next call after control: " + String(bmeConf.next_call));
-        Serial.println("Trigger measurement: " + String(bmeConf.trigger_measurement));
-        Serial.println("Operation mode: " + String(bmeConf.op_mode));
-
-        if (status != BSEC_OK)
+        /* Warnings, e.g. a late call (BSEC_W_SC_CALL_TIMING_VIOLATION), still provide valid settings */
+        if (status < BSEC_OK)
             return false;
+        controlStatus = status;
 
         switch (bmeConf.op_mode)
         {
@@ -192,15 +210,19 @@ bool Bsec2::run(void)
 
         if (bmeConf.trigger_measurement && bmeConf.op_mode != BME68X_SLEEP_MODE)
         {
-            delay(1000);
+            /* The result of a forced measurement is available after the heating phase (ULP: about 2 s) */
+            if (bmeConf.op_mode == BME68X_FORCED_MODE)
+                waitMs(bmeConf.heater_duration + sensor.getMeasDur(BME68X_FORCED_MODE) / 1000 + 1);
+
             if (sensor.fetchData())
             {
                 do
                 {
                     nFieldsLeft = sensor.getData(data);
+                    /* check for valid gas data */
                     if (data.status & BME68X_GASM_VALID_MSK)
                     {
-
+                        /* Convert sensor raw pressure unit from pascal to hecto pascal */
                         data.pressure *= 0.01f;
 
                         if (!processData(currTimeNs, data))
@@ -209,11 +231,72 @@ bool Bsec2::run(void)
                         }
                     }
                 } while (nFieldsLeft);
-            }      
+            }
         }
 
+        /* Do not hide a warning of the sensor control */
+        if (status == BSEC_OK)
+            status = controlStatus;
     }
     return true;
+}
+
+/**
+ * @brief Function to block until the next due measurement is done and outputs are available
+ */
+bool Bsec2::measure(uint32_t timeoutMs)
+{
+    const int64_t start = getTimeMs();
+
+    outputs.nOutputs = 0;
+
+    while (true)
+    {
+        if (!run())
+            return false;
+        if (outputs.nOutputs)
+            return true;
+
+        /* Too early after the wake-up or sensor conditioning after a cold start: wait for the next call */
+        const int64_t now = getTimeMs();
+        int64_t wait = bmeConf.next_call / INT64_C(1000000) + 1 - now;
+        if (wait < 10)
+            wait = 10;
+        if (now - start + wait > timeoutMs)
+            return false;
+
+        waitMs(static_cast<uint32_t>(wait));
+    }
+}
+
+/**
+ * @brief Function to keep the BSEC instance in memory that survives deep sleep
+ */
+void Bsec2::attachSleepMemory(bsecSleepMemory &memory)
+{
+    sleepMemory = &memory;
+    bsecInstance = memory.instance;
+}
+
+/**
+ * @brief Function to seal the sleep memory and to get the time until the next measurement
+ */
+uint64_t Bsec2::prepareSleep(void)
+{
+    /* No measurement scheduled yet */
+    if (bmeConf.next_call == 0)
+        return BSEC_SLEEP_RETRY_US;
+
+    if (sleepMemory)
+    {
+        sleepMemory->bmeConf = bmeConf;
+        sleepMemory->checksum = sleepChecksum(*sleepMemory);
+        sleepMemory->magic = BSEC_SLEEP_MAGIC;
+    }
+
+    const int64_t sleepUs = bmeConf.next_call / INT64_C(1000) - getTimeMs() * INT64_C(1000);
+
+    return (sleepUs > 1000) ? static_cast<uint64_t>(sleepUs) : UINT64_C(1000);
 }
 
 /**
@@ -275,15 +358,23 @@ bool Bsec2::setConfig(const uint8_t *config)
 /**
  * @brief Function to calculate an int64_t timestamp in milliseconds
  */
-#include <sys/time.h>
-
 int64_t Bsec2::getTimeMs(void)
 {
-    struct timeval tv;
-    gettimeofday(&tv, nullptr);
+#ifdef BSEC_USE_RTC_CLOCK
+    if (!bsecMillis)
+        return static_cast<int64_t>(esp_clk_rtc_time() / 1000);
+#endif
 
-    return (static_cast<int64_t>(tv.tv_sec) * 1000)
-         + (tv.tv_usec / 1000);
+    int64_t timeMs = bsecMillis();
+
+    if (lastMillis > timeMs) /* An overflow occurred */
+    { 
+        ovfCounter++;
+    }
+
+    lastMillis = timeMs;
+
+    return timeMs + (ovfCounter * INT64_C(0xFFFFFFFF));
 }
 
 /**
@@ -300,7 +391,9 @@ void Bsec2::allocateMemory(uint8_t (&memBlock)[BSEC_INSTANCE_SIZE])
  */
 void Bsec2::clearMemory(void)
 {
-    delete[] bsecInstance;
+    /* The sleep memory is not allocated dynamically */
+    if (!sleepMemory)
+        delete[] bsecInstance;
 }
 
 /* Private functions */
@@ -375,7 +468,7 @@ bool Bsec2::processData(int64_t currTimeNs, const bme68xData &data)
         /* Processing of the input signals and returning of output samples is performed by bsec_do_steps() */
         status = bsec_do_steps_m(bsecInstance, inputs, nInputs, outputs.output, &outputs.nOutputs);
 
-        if (status != BSEC_OK)
+        if (status < BSEC_OK)
             return false;
 
         if(newDataCallback)
@@ -400,6 +493,24 @@ bool Bsec2::beginCommon()
         status = BSEC_E_INSUFFICIENT_INSTANCE_SIZE;
         return false;
     }
+
+    memset(&outputs, 0, sizeof(outputs));
+    resumed = false;
+
+    if (sleepMemory)
+    {
+        resumed = (sleepMemory->magic == BSEC_SLEEP_MAGIC) && (sleepMemory->checksum == sleepChecksum(*sleepMemory));
+        /* The instance changes from now on, it is only valid again after prepareSleep() */
+        sleepMemory->magic = 0;
+
+        if (resumed)
+        {
+            bmeConf = sleepMemory->bmeConf;
+            status = bsec_get_version_m(bsecInstance, &version);
+            return status == BSEC_OK;
+        }
+    }
+
     status = bsec_init_m(bsecInstance);
     if (status != BSEC_OK)
         return false;
@@ -409,9 +520,39 @@ bool Bsec2::beginCommon()
         return false;
 
     memset(&bmeConf, 0, sizeof(bmeConf));
-    memset(&outputs, 0, sizeof(outputs));
 
     return true;
+}
+
+/**
+ * @brief Checksum (FNV-1a) over the content of the sleep memory
+ */
+uint32_t Bsec2::sleepChecksum(const bsecSleepMemory &memory)
+{
+    uint32_t hash = UINT32_C(2166136261);
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&memory.bmeConf);
+
+    for (size_t i = 0; i < sizeof(memory.bmeConf); i++)
+        hash = (hash ^ bytes[i]) * UINT32_C(16777619);
+    for (size_t i = 0; i < sizeof(memory.instance); i++)
+        hash = (hash ^ memory.instance[i]) * UINT32_C(16777619);
+
+    return hash;
+}
+
+/**
+ * @brief Blocks for the given time
+ */
+void Bsec2::waitMs(uint32_t ms)
+{
+#if defined(ARDUINO)
+    delay(ms);
+#elif defined(ESP_PLATFORM)
+    vTaskDelay(pdMS_TO_TICKS(ms) + 1);
+#else
+    const int64_t end = getTimeMs() + ms;
+    while (getTimeMs() < end);
+#endif
 }
 
 /**
